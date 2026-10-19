@@ -31,8 +31,8 @@ class DropzyHero extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           // Sky gradient
-          DecoratedBox(
-            decoration: const BoxDecoration(
+          const DecoratedBox(
+            decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,

@@ -154,6 +154,9 @@ class CoreSession extends ChangeNotifier {
     }
     if (!me!.isDriver) {
       notice = DriverCopy.notADriver;
+      try {
+        await s.auth.logout();
+      } catch (_) {/* best effort */}
       await _signOutLocally();
       return;
     }
