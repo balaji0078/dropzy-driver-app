@@ -42,7 +42,7 @@ class OutboxItem {
     required this.method,
     required this.path,
     this.body,
-    this.dependsOn,
+    this.dependsOn = const [],
     this.shipmentId,
     this.tripId,
     required this.kind,
@@ -67,7 +67,8 @@ class OutboxItem {
   final String method;
   final String path;
   Map<String, dynamic>? body;
-  final String? dependsOn;
+  /// `depends_on`: queue ids this record waits for (JSON array in SQLite).
+  final List<String> dependsOn;
   final String? shipmentId;
   final String? tripId;
   final String kind;
@@ -107,7 +108,7 @@ class OutboxItem {
         'method': method,
         'path': path,
         'body_json': body == null ? null : jsonEncode(body),
-        'depends_on': dependsOn,
+        'depends_on': dependsOn.isEmpty ? null : jsonEncode(dependsOn),
         'shipment_id': shipmentId,
         'trip_id': tripId,
         'kind': kind,
@@ -126,6 +127,15 @@ class OutboxItem {
         'dcn': dcn,
       };
 
+  static List<String> _deps(String? raw) {
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final v = jsonDecode(raw);
+      if (v is List) return v.map((e) => '$e').toList();
+    } catch (_) {/* legacy single id */}
+    return [raw];
+  }
+
   static OutboxItem fromRow(Map<String, Object?> r) {
     DateTime? dt(Object? v) => v == null ? null : DateTime.parse(v as String);
     final body = r['body_json'] as String?;
@@ -136,7 +146,7 @@ class OutboxItem {
       method: r['method'] as String,
       path: r['path'] as String,
       body: body == null ? null : (jsonDecode(body) as Map).cast<String, dynamic>(),
-      dependsOn: r['depends_on'] as String?,
+      dependsOn: _deps(r['depends_on'] as String?),
       shipmentId: r['shipment_id'] as String?,
       tripId: r['trip_id'] as String?,
       kind: r['kind'] as String,
@@ -196,7 +206,7 @@ class OutboxStore {
 
   Database get _d => _db.db;
 
-  Future<OutboxItem> enqueue(OutboxDraft d, {String? dependsOn}) async {
+  Future<OutboxItem> enqueue(OutboxDraft d, {List<String> dependsOn = const []}) async {
     return _d.transaction((txn) async {
       final r = await txn.rawQuery('SELECT COALESCE(MAX(seq), 0) AS m FROM outbox');
       final seq = ((r.first['m'] as int?) ?? 0) + 1;
@@ -229,7 +239,10 @@ class OutboxStore {
     return rows.isEmpty ? null : OutboxItem.fromRow(rows.first);
   }
 
-  /// PENDING/SENDING items in global FIFO order.
+  /// PENDING/SENDING items in global FIFO order. `seq` is the insertion
+  /// order, i.e. `created_at_device` order — but immune to the device clock
+  /// being changed, which could otherwise put a DEPARTED before the LOADED
+  /// records it depends on and stall the queue.
   Future<List<OutboxItem>> open() async {
     final rows = await _d.query('outbox',
         where: "status IN ('PENDING','SENDING')", orderBy: 'seq ASC');
@@ -238,7 +251,8 @@ class OutboxStore {
 
   /// Everything the driver may still look at (D12), FIFO order.
   Future<List<OutboxItem>> visible() async {
-    final rows = await _d.query('outbox', where: 'dismissed = 0', orderBy: 'seq ASC');
+    final rows =
+        await _d.query('outbox', where: 'dismissed = 0', orderBy: 'seq ASC');
     return rows.map(OutboxItem.fromRow).toList();
   }
 
@@ -258,7 +272,7 @@ class OutboxStore {
     final ids = rows.map((r) => r['id'] as String).toList();
     // Keep rows that an open item still depends on.
     final open = await this.open();
-    final needed = open.map((o) => o.dependsOn).whereType<String>().toSet();
+    final needed = open.expand((o) => o.dependsOn).toSet();
     final purge = ids.where((id) => !needed.contains(id)).toList();
     final files = <String>[];
     for (final r in rows) {

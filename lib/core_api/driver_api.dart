@@ -108,16 +108,27 @@ class DriverApi {
       _api.post('/shipments/$id/custody-events', body: body, idempotencyKey: idempotencyKey);
 
   Future<ReceiverOtpIssued> issueReceiverOtp(String id, {required String idempotencyKey}) async {
-    final r = await _api.post('/shipments/$id/receiver-otp',
-        body: {'purpose': 'STOP_HANDOVER'}, idempotencyKey: idempotencyKey);
+    // rev 2: empty body — the server derives the purpose (STOP_HANDOVER).
+    final r = await _api.post('/shipments/$id/receiver-otp', idempotencyKey: idempotencyKey);
     return ReceiverOtpIssued.fromJson(r.map);
   }
 
-  /// Driver-placed SAFETY hold (T28, `POST /shipments/{id}/holds`).
-  Future<CoreResponse> placeSafetyHold(String id,
-          {required String reasonCode, required String reason, required String idempotencyKey}) =>
+  /// "Report safety issue": driver-placed IDENTITY / SAFETY hold (T28,
+  /// `POST /shipments/{id}/holds`). Online only.
+  Future<CoreResponse> placeHold(String id,
+          {required String type,
+          required String reasonCode,
+          required String reason,
+          String? evidenceId,
+          required String idempotencyKey}) =>
       _api.post('/shipments/$id/holds',
-          body: {'type': 'SAFETY', 'reasonCode': reasonCode, 'reason': reason},
+          body: {
+            'type': type,
+            'reasonCode': reasonCode,
+            'reason': reason,
+            if (evidenceId != null) 'evidenceId': evidenceId,
+            'deviceTime': DateTime.now().toUtc().toIso8601String(),
+          },
           idempotencyKey: idempotencyKey);
 
   Future<List<AppNotification>> notifications({int page = 1, int limit = 50}) async {

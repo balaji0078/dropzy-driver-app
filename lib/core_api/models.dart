@@ -740,17 +740,29 @@ class MeasurementPreview {
 // ─── misc ───
 
 class ReceiverOtpIssued {
-  ReceiverOtpIssued({this.sentTo, this.expiresAt, this.resendAfterSeconds = 30, this.codeLength});
+  ReceiverOtpIssued({
+    this.purpose,
+    this.sentTo,
+    this.expiresAt,
+    this.resendAfterSeconds = 30,
+    this.codeLength = 6,
+    this.issuesLeft24h,
+  });
   factory ReceiverOtpIssued.fromJson(Map<String, dynamic> j) => ReceiverOtpIssued(
+        purpose: _s(j['purpose']),
         sentTo: _s(j['sentTo']),
         expiresAt: _dt(j['expiresAt']),
         resendAfterSeconds: _id(j['resendAfterSeconds'], 30),
-        codeLength: _i(j['codeLength']),
+        // Box count from the API (RECEIVER_OTP_LENGTH, 6; 4 with the dev code).
+        codeLength: _i(j['codeLength']) ?? 6,
+        issuesLeft24h: _i(j['issuesLeft24h']),
       );
+  final String? purpose;
   final String? sentTo;
   final DateTime? expiresAt;
   final int resendAfterSeconds;
-  final int? codeLength;
+  final int codeLength;
+  final int? issuesLeft24h;
 }
 
 class AppNotification {

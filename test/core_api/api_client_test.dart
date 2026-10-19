@@ -173,4 +173,20 @@ void main() {
         throwsA(isA<CoreApiException>().having((e) => e.statusCode, 'status', 503)));
     expect(ended, 0);
   });
+
+  test('refresh response with refreshToken null keeps the current refresh token', () async {
+    final tokens = MemoryTokenStore(access: 'old', refresh: 'r1');
+    final api = client((r) async {
+      if (r.url.path.endsWith('/auth/refresh')) {
+        return json(200, {
+          'data': {'mfaRequired': false, 'accessToken': 'new', 'refreshToken': null}
+        });
+      }
+      if (r.headers['Authorization'] == 'Bearer old') return err(401, 'UNAUTHENTICATED');
+      return json(200, {'data': {}});
+    }, tokens: tokens);
+    await api.get('/me');
+    expect(await tokens.accessToken(), 'new');
+    expect(await tokens.refreshToken(), 'r1');
+  });
 }

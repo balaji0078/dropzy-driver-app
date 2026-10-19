@@ -114,12 +114,19 @@ class DriverCopy {
   };
   static const rejectPhotoRequired = {'PROHIBITED_ITEM', 'UNSAFE_PACKAGING'};
 
-  // ── Safety hold (PLACE_HOLD, STATE_MACHINE §3.2 SAFETY reason codes) ──
-  static const safetyReasons = <String, String>{
-    'SUSPECTED_PROHIBITED': 'Suspected prohibited item',
-    'DAMAGED_LEAKING': 'Damaged or leaking',
-    'OTHER': 'Other',
+  // ── "Report safety issue" (PLACE_HOLD, D5 rev 2) ──
+  static const holdReasons = <String, Map<String, String>>{
+    'SAFETY': {
+      'SUSPECTED_PROHIBITED': 'Suspected prohibited item',
+      'DAMAGED_LEAKING': 'Damaged or leaking',
+    },
+    'IDENTITY': {
+      'RECEIVER_ID_MISMATCH': 'Receiver ID does not match',
+      'SENDER_ID_MISMATCH': 'Sender ID does not match',
+    },
   };
+  static const holdPlaced =
+      'Hold placed. Operations has been notified. Do not hand over or load this parcel.';
 
   // ── D11 ──
   static String handOverConfirm(String dcn, String collector) =>
@@ -194,10 +201,13 @@ class DriverCopy {
   static String holdLabel(String type) => holdTypeLabels[type] ?? type;
 
   /// §6 copy keyed by `error.code` (fallback `error.message`).
+  /// [receiverOtp]: the error came from `POST /shipments/{id}/receiver-otp`
+  /// (OTP_THROTTLED has receiver-specific copy).
   static String forError(
     CoreApiException e, {
     String? warehouseName,
     String? amountDisplay,
+    bool receiverOtp = false,
   }) {
     final d = e.details;
     String? amount() {
@@ -214,6 +224,9 @@ class DriverCopy {
             : 'Cannot proceed: extra weight charge of $a is unpaid. Ask the customer to pay in '
                 'the Dropzy app. Do not accept cash or screenshots.';
       case 'PAYMENT_PENDING':
+        if (e.reason == 'PROVIDER_PENDING' || e.reason == 'CAPTURED_DURING_CANCEL') {
+          return 'Payment in progress — wait for verification before re-weighing.';
+        }
         return "Cannot proceed yet: the payment is being verified. Wait for 'Paid'.";
       case 'WEIGHT_MEASUREMENT_REQUIRED':
         return 'Weigh the parcel before accepting it.';
@@ -255,7 +268,19 @@ class DriverCopy {
         }
         return e.message;
       case 'OTP_THROTTLED':
-        return 'Too many attempts. Try again in ${d['retryAfterSeconds'] ?? 30} s.';
+        final secs = d['retryAfterSeconds'];
+        if (receiverOtp) {
+          if (e.reason == 'ISSUE_CAP') {
+            final wait = secs is num ? Fmt.countdown(Duration(seconds: secs.toInt())) : 'a while';
+            return 'OTP limit reached for this parcel. Try again in $wait.';
+          }
+          if (e.reason == 'SHIPMENT_LOCKED') {
+            return 'Too many wrong OTPs for this parcel. Operations must verify the receiver before '
+                'it can be released.';
+          }
+          return 'Please wait ${secs ?? 30} s before sending another OTP.';
+        }
+        return 'Too many attempts. Try again in ${secs ?? 30} s.';
       case 'OTP_INVALID':
         return 'Incorrect code. ${d['attemptsRemaining'] ?? 0} attempts left.';
       case 'OTP_EXPIRED':

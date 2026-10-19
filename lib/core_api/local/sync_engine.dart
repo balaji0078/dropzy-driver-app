@@ -147,8 +147,8 @@ class SyncEngine extends ChangeNotifier {
 
   /// Queue a record and try to send it right away (behind anything already
   /// queued). Completes when the record is synced, rejected, or left queued.
-  Future<SubmitOutcome> submit(OutboxDraft draft, {String? dependsOn}) async {
-    final item = await store.enqueue(draft, dependsOn: dependsOn);
+  Future<SubmitOutcome> submit(OutboxDraft draft, {List<String> dependsOn = const []}) async {
+    final item = await store.enqueue(draft, dependsOn: await _withAutoDeps(draft, dependsOn));
     await reload();
     while (_running != null) {
       await _running;
@@ -160,10 +160,23 @@ class SyncEngine extends ChangeNotifier {
 
   /// Queue without sending now (used for the evidence half of a pair, whose
   /// dependant is submitted right after).
-  Future<OutboxItem> enqueueOnly(OutboxDraft draft, {String? dependsOn}) async {
-    final item = await store.enqueue(draft, dependsOn: dependsOn);
+  Future<OutboxItem> enqueueOnly(OutboxDraft draft, {List<String> dependsOn = const []}) async {
+    final item = await store.enqueue(draft, dependsOn: await _withAutoDeps(draft, dependsOn));
     await reload();
     return item;
+  }
+
+  /// A trip `DEPARTED` depends on every LOADED / ACCEPTED_AT_ORIGIN record of
+  /// that trip queued before it (§3.6 rev 2).
+  Future<List<String>> _withAutoDeps(OutboxDraft d, List<String> deps) async {
+    if (d.kind != OutboxKind.trip('DEPARTED') || d.tripId == null) return deps;
+    final before = (await store.open())
+        .where((o) =>
+            o.tripId == d.tripId &&
+            (o.kind == OutboxKind.custody('LOADED') ||
+                o.kind == OutboxKind.custody('ACCEPTED_AT_ORIGIN')))
+        .map((o) => o.id);
+    return {...deps, ...before}.toList();
   }
 
   /// "Retry now" (D12) and connectivity regained: ignore backoff once.
@@ -220,20 +233,39 @@ class SyncEngine extends ChangeNotifier {
       }
       _awaitingConfirmation = null;
 
-      // depends_on: wait for the dependency's server id and patch it in.
-      if (head.dependsOn != null) {
-        final dep = await store.byId(head.dependsOn!);
-        if (dep == null || dep.status == OutboxStatus.rejected) {
-          await _reject(head, 'DEPENDENCY_REJECTED',
-              'The photo for this record could not be uploaded: ${dep?.lastErrorMessage ?? 'missing'}');
-          continue;
-        }
-        if (dep.status != OutboxStatus.synced) break; // cannot happen in FIFO order
-        if (dep.serverRef != null && head.body?['evidenceId'] != dep.serverRef) {
-          head.body = {...?head.body, 'evidenceId': dep.serverRef};
-          await store.update(head);
+      // depends_on: an evidence upload must have SYNCED (its server id is
+      // patched into the body); any other dependency (LOADED /
+      // ACCEPTED_AT_ORIGIN before DEPARTED) must have reached the server,
+      // i.e. be SYNCED or REJECTED.
+      var waiting = false;
+      String? rejectedDep;
+      for (final depId in head.dependsOn) {
+        final dep = await store.byId(depId);
+        if (dep == null) continue; // purged after syncing
+        if (dep.kind == OutboxKind.evidence) {
+          if (dep.status == OutboxStatus.rejected) {
+            rejectedDep = dep.lastErrorMessage ?? 'rejected';
+            break;
+          }
+          if (dep.status != OutboxStatus.synced) {
+            waiting = true;
+            break;
+          }
+          if (dep.serverRef != null && head.body?['evidenceId'] != dep.serverRef) {
+            head.body = {...?head.body, 'evidenceId': dep.serverRef};
+            await store.update(head);
+          }
+        } else if (dep.isOpen) {
+          waiting = true;
+          break;
         }
       }
+      if (rejectedDep != null) {
+        await _reject(head, 'DEPENDENCY_REJECTED',
+            'The photo for this record could not be uploaded: $rejectedDep');
+        continue;
+      }
+      if (waiting) break; // cannot happen in FIFO order; never skip ahead
 
       if (head.filePath != null && !await _fileExists(head.filePath!)) {
         await _reject(head, 'FILE_MISSING', 'The saved photo is missing on this device.');

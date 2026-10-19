@@ -122,6 +122,25 @@ void main() {
       expect(jsonDecode(seen.last.body)['type'], 'DEPARTED');
     });
 
+    test('DEPARTED depends_on every earlier LOADED / ACCEPTED_AT_ORIGIN of its trip', () async {
+      final a = await engine.enqueueOnly(DriverCommands.custody(
+          shipmentId: 's1', tripId: 'trip-1', type: 'ACCEPTED_AT_ORIGIN', deviceTime: now));
+      final b = await engine.enqueueOnly(loaded('s1'));
+      final other = await engine.enqueueOnly(DriverCommands.custody(
+          shipmentId: 'x', tripId: 'trip-2', type: 'LOADED', deviceTime: now));
+      final d = await engine.enqueueOnly(departed());
+      expect((await item(d.id)).dependsOn.toSet(), {a.id, b.id});
+      expect((await item(d.id)).dependsOn, isNot(contains(other.id)));
+      // A rejected LOADED has reached the server, so DEPARTED still goes out.
+      server = (r) async => r.url.path.contains('/s1/')
+          ? err(409, 'SURCHARGE_PAYMENT_REQUIRED', details: {'amountDuePaise': 4720})
+          : ok(201, {'result': 'APPLIED'});
+      await engine.runOnce();
+      expect((await item(b.id)).status, OutboxStatus.rejected);
+      expect((await item(d.id)).status, OutboxStatus.synced);
+      expect(seen.last.path, '/driver/trips/trip-1/events');
+    });
+
     test('a rejected record does not block the records behind it', () async {
       server = (r) async => r.url.path.contains('/s1/')
           ? err(409, 'SHIPMENT_STATE_CONFLICT', details: {'reason': 'OUT_OF_ORDER'})
@@ -160,7 +179,7 @@ void main() {
               unit: 'kg',
               measuredAt: now,
               idempotencyKey: 'm-key-00001'),
-          dependsOn: ev.id);
+          dependsOn: [ev.id]);
 
       await engine.runOnce();
       expect(seen.length, 1); // only the upload was tried
@@ -199,7 +218,7 @@ void main() {
       final m = await engine.enqueueOnly(
           DriverCommands.measurement(
               shipmentId: 's1', tripId: 't', value: '800', unit: 'g', measuredAt: now, idempotencyKey: 'm-key-00002'),
-          dependsOn: ev.id);
+          dependsOn: [ev.id]);
       await engine.runOnce();
       expect(seen.map((s) => s.path), ['/evidence']);
       expect((await item(m.id)).status, OutboxStatus.rejected);
