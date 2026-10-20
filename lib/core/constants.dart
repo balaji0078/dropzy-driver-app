@@ -5,7 +5,7 @@ class AppConfig {
   /// Same Go backend as the customer app + admin.
   static const String apiBaseUrl = String.fromEnvironment(
     'API_URL',
-    defaultValue: 'http://18.60.129.43:8080/api/v1',
+    defaultValue: 'http://16.112.168.63:8080/api/v1',
   );
 
   /// PRD v2 core contract (`--dart-define=CORE_API=true`).

@@ -14,6 +14,6 @@
           Legacy deployed backend (the default API_URL when CORE_API=false) is served over
           plain HTTP only. Kept so legacy builds keep working; remove once that host has TLS.
         -->
-        <domain includeSubdomains="false">18.60.129.43</domain>
+        <domain includeSubdomains="false">16.112.168.63</domain>
     </domain-config>
 </network-security-config>
